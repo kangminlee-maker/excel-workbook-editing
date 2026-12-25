@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import sys
 import tempfile
+import time
 import unittest
 import warnings
 from pathlib import Path
@@ -165,6 +166,15 @@ class OpenpyxlSaveRisksTest(unittest.TestCase):
         ]
         self.assertTrue(any(DRAWING in message for message in messages))
         self.assertEqual(inspect_workbook(self.plain)["openpyxl_save_risks"], [])
+
+    def test_malformed_note_markup_is_scanned_in_linear_time(self) -> None:
+        buffer = io.BytesIO()
+        with ZipFile(buffer, "w") as zf:
+            zf.writestr("xl/comments1.xml", "<b " * (128 * 1024 // 3))
+        with ZipFile(buffer) as zf:
+            started = time.perf_counter()
+            self.assertEqual(openpyxl_save_risks(zf), [])
+            self.assertLess(time.perf_counter() - started, 1)
 
     def test_pattern_split_across_read_chunks_is_found(self) -> None:
         import workbook_manifest

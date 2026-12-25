@@ -53,7 +53,7 @@ OPENPYXL_SAVE_RISKS = (
         "formatted_comments",
         r"xl/(?:comments/)?comments?\d*\.xml",
         # Color index 81 is Excel's default note text color.
-        rb"<(?:\w+:)?(?:(?:b|i|u|strike)(?:\s[^>]*)?/>|color\s(?!indexed=\"81\"))",
+        rb"<(?:\w+:)?(?:(?:b|i|u|strike)(?:\s[^<>]{0,200})?/>|color\s(?!indexed=\"81\"))",
         "Text formatting inside notes becomes plain.",
     ),
     (
