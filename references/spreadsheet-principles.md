@@ -62,7 +62,7 @@ For every spreadsheet task:
 - Existing Google Sheets require live readback from the same spreadsheet.
 - Static inspection can prove structure and formulas were written; it cannot prove all computed results.
 - Use schema validation for generated JSON artifacts.
-- Run formula error scans when Excel formula correctness matters.
+- Run formula error scans on the recalculated copy when Excel formula correctness matters; an `incomplete` scan is not a pass.
 - Report unverified risks explicitly instead of implying validation happened.
 
 ## 8. Evidence And Done Criteria

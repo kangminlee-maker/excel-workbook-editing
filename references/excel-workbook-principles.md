@@ -35,6 +35,27 @@ Before editing unfamiliar workbooks, inspect sheets, dimensions, hidden sheets, 
 - Use `openpyxl` for deterministic structural writes such as formulas, names, formats, validations, tables, and seed data.
 - Use a safe copy first for complex templates with macros, pivot tables, external connections, or native objects.
 
+### openpyxl Write Safety
+
+`openpyxl` rebuilds the file on save and drops what it does not model, usually without an error. Before saving an existing workbook, read `openpyxl_save_risks` from `scripts/inspect_workbook.py`. For large files, `scripts/workbook_manifest.py` reports the same risks as warnings in `parser_observations`.
+
+When a risk is listed, choose one:
+
+- Load with the option that preserves it: `rich_text=True` for partly formatted cell text, `keep_vba=True` for `.xlsm` macros.
+- Edit the sheet XML directly, or edit through Excel, for content that `openpyxl` cannot keep.
+- Tell the user what will be lost and get agreement before saving.
+
+An empty list means none of the known kinds were found; still compare complex templates before and after the edit.
+
+Other write traps:
+
+- Every save drops all stored formula results, so previewers and `pandas` show blanks until Excel recalculates and saves the file.
+- Never save a workbook loaded with `data_only=True`: every formula is replaced by its last stored value.
+- Reading formulas and stored values takes two loads, one with each `data_only` setting.
+- Write only the top-left cell of a merged range; the other cells are read-only.
+- Text in Symbol or Wingdings fonts reads as the stored letter, not the sign shown, so `µg` can read as `mg`. Check the cell or run font before quoting units.
+- `openpyxl` keeps pictures only when Pillow is installed.
+
 ## 5. Delete
 
 - Do not delete sheets, helper columns, named ranges, validations, pivot caches, media, or hidden structures before confirming they are not wired into formulas or review workflows.
@@ -51,6 +72,9 @@ Before editing unfamiliar workbooks, inspect sheets, dimensions, hidden sheets, 
 - If a bridge may be empty, design downstream aggregates to return explicit zero rather than blank or missing values.
 - Confirm first-hit versus last-hit lookup behavior when keys are not unique.
 - Treat formula text as logic, not as calculated truth.
+- When writing formulas from code, prefix functions added after Excel 2007 with `_xlfn.`, such as `_xlfn.TEXTJOIN`, `_xlfn.IFS`, and `_xlfn.MAXIFS`. Written bare, they calculate as `#NAME?`.
+- Do not write spilling functions such as `UNIQUE`, `SORT`, or `FILTER` through `openpyxl`: only the first cell of the result is filled. Compute the list in code instead.
+- Quote sheet names that contain spaces: `='Input Sheet'!B5`.
 
 ## 7. Reconciliation And Debugging
 
@@ -74,8 +98,12 @@ For recurring workbooks, make repeated manual fixes into code or explicit input 
 Preferred local wrapper:
 
 ```bash
-python3 scripts/excel_engine_sample.py /path/to/workbook.xlsx 1 A1 B2 C10
+python3 scripts/excel_engine_sample.py /path/to/workbook.xlsx 1 A1 B2 C10 \
+  --save-recalculated /path/to/recalculated.xlsx
+python3 scripts/formula_error_scan.py /path/to/recalculated.xlsx
 ```
+
+The scan reads stored results and does not calculate. Its status is `pass`, `fail`, or `incomplete`; `incomplete` means some formulas hold no result, as in any file just written by `openpyxl`. The recalculated copy is validation evidence; deliver the original workbook.
 
 Validation loop:
 
@@ -83,7 +111,7 @@ Validation loop:
 2. Open a temporary copy in Excel when possible.
 3. Run full recalculation.
 4. Read only representative cells and key aggregates.
-5. Run a formula error scan.
+5. Run a formula error scan on the recalculated copy.
 6. Compare against the authoritative logic.
 
 Automation cautions:

@@ -4,14 +4,20 @@ import argparse
 import json
 from pathlib import Path
 from typing import Any
+from zipfile import ZipFile
 
 from openpyxl import load_workbook
+
+from workbook_manifest import openpyxl_save_risks
 
 
 def inspect_workbook(workbook_path: Path, *, sample_limit: int = 20) -> dict[str, Any]:
     workbook_path = workbook_path.expanduser().resolve()
     if not workbook_path.exists():
         raise FileNotFoundError(f"missing workbook: {workbook_path}")
+
+    with ZipFile(workbook_path) as zf:
+        save_risks = openpyxl_save_risks(zf)
 
     wb = load_workbook(workbook_path, read_only=False, data_only=False)
     try:
@@ -22,6 +28,7 @@ def inspect_workbook(workbook_path: Path, *, sample_limit: int = 20) -> dict[str
             "active_sheet": wb.active.title if wb.worksheets else None,
             "named_ranges": _defined_names(wb, sample_limit=sample_limit),
             "external_link_count": len(getattr(wb, "_external_links", []) or []),
+            "openpyxl_save_risks": save_risks,
             "sheets": sheets,
             "summary": {
                 "formula_cell_count": sum(s["formula_cell_count"] for s in sheets),
@@ -116,6 +123,16 @@ def _to_markdown(report: dict[str, Any]) -> str:
         f"- Data validations: {report['summary']['data_validation_count']}",
         f"- Conditional formatting entries: {report['summary']['conditional_formatting_count']}",
         f"- Hidden sheets: {report['summary']['hidden_sheet_count']}",
+        "",
+        "## Content Lost If Saved With openpyxl",
+        "",
+        *(
+            [
+                f"- {risk['kind']}: {risk['message']} ({', '.join(risk['parts'])})"
+                for risk in report["openpyxl_save_risks"]
+            ]
+            or ["- None detected"]
+        ),
         "",
         "## Sheets",
         "",

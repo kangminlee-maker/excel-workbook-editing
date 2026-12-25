@@ -6,7 +6,9 @@ param(
     [string]$Worksheet,
 
     [Parameter(Mandatory = $true)]
-    [string[]]$Cells
+    [string[]]$Cells,
+
+    [switch]$Save
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,8 +20,21 @@ function Release-ComObject {
     }
 }
 
+# Value2 returns numbers as Double and error cells as Int32 (0x800A0000 + code).
+$ErrorNames = @{
+    2000 = "#NULL!"; 2007 = "#DIV/0!"; 2015 = "#VALUE!"; 2023 = "#REF!"
+    2029 = "#NAME?"; 2036 = "#NUM!"; 2042 = "#N/A"; 2043 = "#GETTING_DATA"
+    2045 = "#SPILL!"; 2046 = "#CONNECT!"; 2047 = "#BLOCKED!"; 2048 = "#UNKNOWN!"
+    2049 = "#FIELD!"; 2050 = "#CALC!"; 2051 = "#BUSY!"
+}
+
 function Convert-ValueToText {
     param([object]$Value)
+    if ($Value -is [int]) {
+        $code = $Value -band 0xFFFF
+        if ($ErrorNames.ContainsKey($code)) { return $ErrorNames[$code] }
+        return "#UNKNOWN_ERROR($code)"
+    }
     if ($null -eq $Value) {
         return "<missing>"
     }
@@ -46,7 +61,7 @@ try {
     $excel.AskToUpdateLinks = $false
     $excel.AutomationSecurity = 3
 
-    $workbookObject = $excel.Workbooks.Open($fullPath, 0, $true)
+    $workbookObject = $excel.Workbooks.Open($fullPath, 0, (-not $Save))
     $excel.CalculateFullRebuild()
 
     if ($Worksheet -match '^\d+$') {
@@ -59,6 +74,10 @@ try {
     foreach ($cellRef in $Cells) {
         $value = $worksheetObject.Range($cellRef).Value2
         Write-Output ("{0}={1}" -f $cellRef, (Convert-ValueToText $value))
+    }
+
+    if ($Save) {
+        $workbookObject.Save()
     }
 }
 finally {
