@@ -27,10 +27,10 @@ For existing artifacts, preserve both the intended logic and the artifact identi
 
 ### Excel Workbooks
 
-- **READ**: Before editing an unfamiliar workbook, run `scripts/inspect_workbook.py` to summarize sheets, dimensions, formulas, named ranges, merged ranges, tables, validations, and hidden structure.
-- **EDIT**: Make deterministic workbook or generator changes in code, usually with `openpyxl` or the repo's workbook-generation layer.
-- **VALIDATE**: Recalculate formula results with the real Microsoft Excel engine, preferably through `scripts/excel_engine_sample.py` for unattended temporary-copy validation.
-- **SCAN**: After recalculation, run `scripts/formula_error_scan.py` to check formula and literal error cells such as `#REF!`, `#VALUE!`, `#N/A`, and `#NAME?`.
+- **READ**: Before editing an unfamiliar workbook, run `scripts/inspect_workbook.py` to summarize sheets, dimensions, formulas, named ranges, merged ranges, tables, validations, hidden structure, and content that saving with `openpyxl` would lose (`openpyxl_save_risks`).
+- **EDIT**: Make deterministic workbook or generator changes in code, usually with `openpyxl` or the repo's workbook-generation layer. If `openpyxl_save_risks` is not empty, follow "openpyxl Write Safety" in [references/excel-workbook-principles.md](references/excel-workbook-principles.md) before saving.
+- **VALIDATE**: Recalculate formula results with the real Microsoft Excel engine, preferably through `scripts/excel_engine_sample.py` for unattended temporary-copy validation. Add `--save-recalculated PATH` to keep the calculated copy for the error scan.
+- **SCAN**: Run `scripts/formula_error_scan.py` on that recalculated copy to check formula and literal error cells such as `#REF!`, `#VALUE!`, `#N/A`, and `#NAME?`. Status `incomplete` means some formulas hold no calculated result, so the workbook is not yet validated.
 - **RECONCILE**: For approved-workbook comparisons, use a three-surface comparison: approved or golden workbook, authoritative code or calculation script, and newly generated workbook.
 
 ### Connected Google Sheets
@@ -98,12 +98,12 @@ Choose tools by task type rather than by habit.
 
 - Use `openpyxl` or a workbook-generation script for deterministic structural edits such as adding sheets, writing formulas, creating named ranges, filling tables, and producing repeatable workbook outputs.
 - Use `scripts/inspect_workbook.py` for structure discovery before changing a non-trivial or unfamiliar workbook.
-- Use `scripts/formula_error_scan.py` after recalculation to catch workbook-wide formula and literal error cells.
+- Use `scripts/formula_error_scan.py` on the recalculated copy to catch workbook-wide formula and literal error cells.
 - Use desktop Excel automation only as a control layer for the real Excel application when you need Excel to open, recalculate, save, or expose a narrow set of computed cell values.
 - For unattended local validation, prefer the Python wrapper `scripts/excel_engine_sample.py` before calling OS-specific helpers directly. It opens a temporary workbook copy, runs the real Excel engine, samples narrow cells, and removes the copy.
 - Use the Excel application when you need authoritative recalculation, visual inspection, feature behavior that only Excel can express, or confirmation that a human reviewer can actually follow the workbook.
 - Keep bulk data transformation and workbook construction out of desktop automation and Excel UI when code can do it more safely and repeatably.
-- Use the bundled desktop helpers only when you need a read-only recalc-and-sample loop in real Excel: `scripts/excel_recalculate_and_sample.applescript` on macOS, or `scripts/excel_recalculate_and_sample.ps1` on Windows.
+- Use the bundled desktop helpers only when you need a direct recalc-and-sample loop in real Excel; they write to the opened file only when given the save option: `scripts/excel_recalculate_and_sample.applescript` on macOS, or `scripts/excel_recalculate_and_sample.ps1` on Windows.
 - Use an approved external access surface for existing Google Sheets edits so the live document identity, range metadata, and dependency graph are preserved.
 - Use `.xlsx` to Google Sheets import only for new standalone Sheets or explicit replacement/clone workflows, not for ordinary edits to connected existing spreadsheets.
 

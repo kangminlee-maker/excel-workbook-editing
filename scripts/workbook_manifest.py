@@ -22,6 +22,78 @@ REL_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships
 REL_EMBED_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
 PACKAGE_REL_NS = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 
+# Content that openpyxl's load-and-save drops without an error:
+# (kind, package part pattern, content pattern or None, message).
+OPENPYXL_SAVE_RISKS = (
+    (
+        "shapes",
+        r"xl/drawings/[^/]+\.xml",
+        rb"<(?:\w+:)?(?:sp|cxnSp|grpSp)[\s>]",
+        "Text boxes, shapes, and connectors are dropped.",
+    ),
+    (
+        "slicers",
+        r"xl/(?:slicers|slicerCaches|timelines|timelineCaches)/.+",
+        None,
+        "Slicers and timelines are dropped.",
+    ),
+    (
+        "vector_images",
+        r"(?i)xl/media/.+\.(?:emf|wmf)",
+        None,
+        "EMF and WMF pictures are dropped.",
+    ),
+    (
+        "threaded_comments",
+        r"xl/threadedComments/.+",
+        None,
+        "Threaded comments are reduced to plain notes.",
+    ),
+    (
+        "formatted_comments",
+        r"xl/(?:comments/)?comments?\d*\.xml",
+        # Color index 81 is Excel's default note text color.
+        rb"<(?:\w+:)?(?:(?:b|i|u|strike)(?:\s[^>]*)?/>|color\s(?!indexed=\"81\"))",
+        "Text formatting inside notes becomes plain.",
+    ),
+    (
+        "rich_text_cells",
+        r"xl/(?:sharedStrings|worksheets/[^/]+)\.xml",
+        rb"<(?:\w+:)?r[\s>]",
+        "Partly formatted cell text becomes plain unless loaded with rich_text=True.",
+    ),
+    (
+        "macros",
+        r"xl/vbaProject\.bin",
+        None,
+        "Macros are dropped unless loaded with keep_vba=True.",
+    ),
+    (
+        "form_controls",
+        r"xl/(?:(?:ctrlProps|activeX)/[^/]+\.xml|drawings/[^/]+\.vml)",
+        rb"<(?:\w+:)?(?:formControlPr|ocx)\b|ObjectType=\"(?!Note\")",
+        "Form and ActiveX controls are dropped.",
+    ),
+    (
+        "dynamic_arrays",
+        r"xl/metadata\.xml",
+        rb"XLDAPR",
+        "Spilling formulas become fixed-size array formulas.",
+    ),
+    (
+        "data_connections",
+        r"xl/(?:connections\.xml|queryTables/.+)",
+        None,
+        "External data connections and query tables are dropped.",
+    ),
+    (
+        "worksheet_extensions",
+        r"xl/worksheets/[^/]+\.xml",
+        rb"<x14:(?:sparklineGroups|conditionalFormattings|dataValidations)\b",
+        "Sparklines and extended conditional formats or validations are dropped.",
+    ),
+)
+
 
 def build_workbook_manifest(
     workbook_path: Path,
@@ -82,8 +154,58 @@ def build_workbook_manifest(
             "parser_observations": _parser_observations(
                 sheet_manifests,
                 external_links,
+                openpyxl_save_risks(zf),
             ),
         }
+
+
+def worksheet_entries(zf: ZipFile) -> dict[str, str]:
+    """Map each worksheet name to its XML part."""
+    rels = _relationships(zf, "xl/_rels/workbook.xml.rels")
+    return {
+        sheet["name"]: sheet["entry"]
+        for sheet in _workbook_sheets(zf, rels)
+        if rels.get(sheet["relationship_id"] or "", {})
+        .get("type", "")
+        .endswith("/worksheet")
+        and sheet["entry"] in zf.namelist()
+    }
+
+
+def openpyxl_save_risks(zf: ZipFile) -> list[dict[str, Any]]:
+    """List workbook content that an openpyxl load-and-save would silently lose."""
+    names = zf.namelist()
+    risks: list[dict[str, Any]] = []
+    for kind, part_pattern, content_pattern, message in OPENPYXL_SAVE_RISKS:
+        parts = [
+            name
+            for name in names
+            if re.fullmatch(part_pattern, name)
+            and (
+                content_pattern is None or _part_contains(zf, name, content_pattern)
+            )
+        ]
+        if parts:
+            risks.append({"kind": kind, "parts": parts, "message": message})
+    return risks
+
+
+def _part_contains(
+    zf: ZipFile,
+    name: str,
+    pattern: bytes,
+    *,
+    chunk_size: int = 1024 * 1024,
+) -> bool:
+    regex = re.compile(pattern)
+    tail = b""
+    with zf.open(name) as handle:
+        while chunk := handle.read(chunk_size):
+            window = tail + chunk
+            if regex.search(window):
+                return True
+            tail = window[-256:]
+    return False
 
 
 def _workbook_sheets(
@@ -675,6 +797,7 @@ def _summary(
 def _parser_observations(
     sheets: list[dict[str, Any]],
     external_links: list[dict[str, Any]],
+    save_risks: list[dict[str, Any]],
 ) -> list[dict[str, str]]:
     observations: list[dict[str, str]] = []
     for sheet in sheets:
@@ -697,6 +820,13 @@ def _parser_observations(
             {
                 "level": "warning",
                 "message": f"Workbook contains {len(external_links)} external link package entry; formula dependencies may require external workbook evidence.",
+            }
+        )
+    for risk in save_risks:
+        observations.append(
+            {
+                "level": "warning",
+                "message": f"Saving with openpyxl loses content ({risk['kind']}): {risk['message']} Found in: {', '.join(risk['parts'])}",
             }
         )
     return observations

@@ -1,6 +1,12 @@
 on run argv
+    set saveInPlace to false
+    if (count of argv) > 1 and item 1 of argv is "--save" then
+        set saveInPlace to true
+        set argv to rest of argv
+    end if
+
     if (count of argv) < 2 then
-        error "Usage: osascript excel_recalculate_and_sample.applescript <workbook-path> <worksheet-index-or-name> [cell-ref ...]"
+        error "Usage: osascript excel_recalculate_and_sample.applescript [--save] <workbook-path> <worksheet-index-or-name> [cell-ref ...]"
     end if
 
     set workbookPath to item 1 of argv
@@ -25,7 +31,7 @@ on run argv
             set ask to update links to false
             set automation security to msoAutomationSecurityForceDisable
 
-            set wb to open workbook workbook file name (workbookFile as text) update links do not update links read only true
+            set wb to open workbook workbook file name (workbookFile as text) update links do not update links read only (not saveInPlace)
             calculate full rebuild
 
             if my is_integer_text(worksheetRef) then
@@ -37,10 +43,19 @@ on run argv
             set outputLines to {}
             repeat with cellRef in cellRefs
                 set refText to contents of cellRef
-                set cellValue to value of range refText of ws
+                set cellRange to range refText of ws
+                set cellValue to value of cellRange
+                if cellValue is missing value then
+                    -- Excel returns no value for error cells; ERROR.TYPE names the error.
+                    try
+                        set cellAddress to get address cellRange with external
+                        set cellValue to my error_name(evaluate name ("ERROR.TYPE(" & cellAddress & ")"))
+                    end try
+                end if
                 set end of outputLines to refText & "=" & my value_to_text(cellValue)
             end repeat
 
+            if saveInPlace then save wb
             close wb saving no
             set wb to missing value
 
@@ -69,6 +84,13 @@ on is_integer_text(v)
         return false
     end try
 end is_integer_text
+
+on error_name(errorType)
+    set errorNames to {"#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#GETTING_DATA", "#SPILL!", "#CONNECT!", "#BLOCKED!", "#UNKNOWN!", "#FIELD!", "#CALC!"}
+    set errorIndex to errorType as integer
+    if errorIndex > (count of errorNames) then return "#UNKNOWN_ERROR(" & errorIndex & ")"
+    return item errorIndex of errorNames
+end error_name
 
 on value_to_text(v)
     if v is missing value then

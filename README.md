@@ -16,7 +16,8 @@ When an LLM agent works with spreadsheet artifacts, this skill gives it a reusab
 - Validate with the real Excel engine, not just openpyxl
 - Use the temporary-copy Excel validation wrapper for unattended agent runs
 - Use narrow recalc-and-sample validation loops instead of broad workbook scans
-- Run workbook-wide formula error scans after recalculation
+- Run workbook-wide formula error scans on the recalculated copy, and treat uncalculated formulas as incomplete rather than passed
+- Report content that saving with `openpyxl` would lose before an existing workbook is edited
 - Preserve existing Google Sheets identity, `sheetId` values, validations, protected ranges, formulas, Apps Script-connected behavior, and external dependencies
 - Avoid `.xlsx` round-trips for existing connected Google Sheets unless replacement or cloning is explicitly requested
 - Verify Google Sheets edits with live readback from the same spreadsheet
@@ -104,10 +105,10 @@ spreadsheet-processing/
 │   └── spreadsheet-review-package.md # HTML/JSON/Markdown review bundle guidance
 └── scripts/
     ├── excel_engine_sample.py                    # Temporary-copy Excel recalc wrapper
-    ├── excel_recalculate_and_sample.applescript  # Read-only recalc helper
-    ├── excel_recalculate_and_sample.ps1          # Windows COM recalc helper
-    ├── formula_error_scan.py                     # Formula and literal error scanner
-    └── inspect_workbook.py                       # Workbook structure summary
+    ├── excel_recalculate_and_sample.applescript  # macOS recalc helper; --save writes the opened file
+    ├── excel_recalculate_and_sample.ps1          # Windows COM recalc helper; -Save writes the opened file
+    ├── formula_error_scan.py                     # Formula, literal, and uncalculated-cell scanner
+    └── inspect_workbook.py                       # Workbook structure and openpyxl save-risk summary
 ```
 
 ## Runtime docs

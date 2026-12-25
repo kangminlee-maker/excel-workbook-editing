@@ -14,6 +14,7 @@ MAC_EXCEL_CONTAINER_DOCUMENTS = (
     Path.home() / "Library/Containers/com.microsoft.Excel/Data/Documents"
 )
 DEFAULT_SANDBOX_SUBDIR = "spreadsheet_processing_validation"
+UNSAVED_MTIME = 1_000_000_000
 
 
 class ExcelEngineError(RuntimeError):
@@ -28,6 +29,7 @@ def sample_workbook_cells(
     timeout: int = 180,
     sandbox_copy: bool = True,
     sandbox_subdir: str = DEFAULT_SANDBOX_SUBDIR,
+    recalculated_copy: Path | None = None,
 ) -> dict[str, str]:
     """Recalculate a workbook in Microsoft Excel and return selected cell values.
 
@@ -35,9 +37,21 @@ def sample_workbook_cells(
     On macOS it uses AppleScript. On Windows it uses PowerShell and Excel COM
     Automation. Both paths keep validation on the real Excel engine while
     avoiding locks on the source workbook.
+
+    Error cells are returned by name, such as ``#DIV/0!``. With
+    ``recalculated_copy``, Excel also saves its calculated results to that path
+    so that readers of stored results, such as formula_error_scan.py, can check
+    every formula. The source workbook is never written.
     """
     if not cell_refs:
         raise ValueError("cell_refs must not be empty")
+    if recalculated_copy is not None:
+        if not sandbox_copy:
+            raise ValueError("recalculated_copy requires sandbox_copy")
+        recalculated_copy = recalculated_copy.expanduser().resolve()
+        source = workbook_path.expanduser()
+        if recalculated_copy.exists() and recalculated_copy.samefile(source):
+            raise ValueError("recalculated_copy must not be the source workbook")
     _ensure_platform_helper()
 
     workbook_path = workbook_path.expanduser().resolve()
@@ -49,8 +63,23 @@ def sample_workbook_cells(
         sandbox_root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="run_", dir=str(sandbox_root)) as tmp_dir:
             tmp_path = Path(tmp_dir) / workbook_path.name
-            shutil.copy2(workbook_path, tmp_path)
-            output = _run_excel_engine(tmp_path, worksheet, cell_refs, timeout)
+            # Copy contents only, so a read-only source still gets a writable copy.
+            shutil.copyfile(workbook_path, tmp_path)
+            # An old timestamp makes any save by Excel detectable.
+            os.utime(tmp_path, (UNSAVED_MTIME, UNSAVED_MTIME))
+            output = _run_excel_engine(
+                tmp_path,
+                worksheet,
+                cell_refs,
+                timeout,
+                save=recalculated_copy is not None,
+            )
+            if recalculated_copy is not None:
+                if tmp_path.stat().st_mtime == UNSAVED_MTIME:
+                    raise ExcelEngineError(
+                        "Excel did not save the recalculated workbook copy."
+                    )
+                shutil.copyfile(tmp_path, recalculated_copy)
     else:
         output = _run_excel_engine(workbook_path, worksheet, cell_refs, timeout)
 
@@ -93,12 +122,14 @@ def _run_excel_engine(
     worksheet: int | str,
     cell_refs: list[str],
     timeout: int,
+    *,
+    save: bool = False,
 ) -> str:
     system = platform.system()
     if system == "Darwin":
-        return _run_applescript(workbook_path, worksheet, cell_refs, timeout)
+        return _run_applescript(workbook_path, worksheet, cell_refs, timeout, save)
     if system == "Windows":
-        return _run_powershell(workbook_path, worksheet, cell_refs, timeout)
+        return _run_powershell(workbook_path, worksheet, cell_refs, timeout, save)
     raise ExcelEngineError(f"unsupported desktop Excel automation platform: {system}")
 
 
@@ -107,10 +138,12 @@ def _run_applescript(
     worksheet: int | str,
     cell_refs: list[str],
     timeout: int,
+    save: bool,
 ) -> str:
     cmd = [
         "/usr/bin/osascript",
         str(APPLESCRIPT_PATH),
+        *(["--save"] if save else []),
         str(workbook_path),
         str(worksheet),
         *cell_refs,
@@ -138,6 +171,7 @@ def _run_powershell(
     worksheet: int | str,
     cell_refs: list[str],
     timeout: int,
+    save: bool,
 ) -> str:
     powershell = shutil.which("pwsh") or shutil.which("powershell.exe")
     if not powershell:
@@ -153,6 +187,7 @@ def _run_powershell(
         "Bypass",
         "-File",
         str(POWERSHELL_PATH),
+        *(["-Save"] if save else []),
         "-Workbook",
         str(workbook_path),
         "-Worksheet",
@@ -208,7 +243,15 @@ def main() -> None:
         action="store_true",
         help="Open the source workbook path directly instead of a temporary copy.",
     )
+    parser.add_argument(
+        "--save-recalculated",
+        type=Path,
+        metavar="PATH",
+        help="Also write the recalculated copy to PATH for formula_error_scan.py.",
+    )
     args = parser.parse_args()
+    if args.direct and args.save_recalculated:
+        parser.error("--save-recalculated cannot be combined with --direct")
 
     values = sample_workbook_cells(
         args.workbook,
@@ -216,6 +259,7 @@ def main() -> None:
         args.cells,
         timeout=args.timeout,
         sandbox_copy=not args.direct,
+        recalculated_copy=args.save_recalculated,
     )
     for cell in args.cells:
         print(f"{cell}={values[cell]}")
